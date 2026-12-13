@@ -1,6 +1,7 @@
 """Loopback-only dashboard and simulation worker."""
 
 import argparse
+import gzip
 import json
 import logging
 import mimetypes
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 import webbrowser
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,6 +24,16 @@ from .physics import DT, Physics
 from .world import World
 
 WEB = Path(__file__).with_name("web")
+
+
+@lru_cache(maxsize=32)
+def static_asset(path, compressed):
+    body = path.read_bytes()
+    return gzip.compress(body, compresslevel=5, mtime=0) if compressed else body
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 32
 
 
 def default_data():
@@ -133,6 +145,8 @@ class Station:
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 15
     def local(self):
         port = self.server.server_port
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -140,19 +154,24 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return host in allowed and (origin is None or origin == f"http://{host}")
 
-    def reply(self, body, content_type, status=200, download=None):
+    def reply(self, body, content_type, status=200, download=None, compressed=False, vendor=False):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=3600" if vendor else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         if download:
             self.send_header("Content-Disposition", f'attachment; filename="{download}"')
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+        if vendor:
+            self.send_header("Vary", "Accept-Encoding")
         self.end_headers()
         try:
-            self.wfile.write(body)
+            for position in range(0, len(body), 16_384):
+                self.wfile.write(body[position:position + 16_384])
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
@@ -163,11 +182,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send_error(403)
         route = urlsplit(self.path).path
-        station = self.server.station
         if route == "/api/state":
-            return self.json(station.state())
+            return self.json(self.server.station.state())
         if route in {"/api/export", "/api/learning"}:
             learning = route == "/api/learning"
+            station = self.server.station
             with station.lock:
                 if station.world is None:
                     return self.send_error(409)
@@ -178,7 +197,14 @@ class Handler(BaseHTTPRequestHandler):
         path = (WEB / (route.lstrip("/") or "index.html")).resolve()
         if not path.is_relative_to(WEB.resolve()) or not path.is_file():
             return self.send_error(404)
-        return self.reply(path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        vendor = route.startswith("/vendor/")
+        encodings = (entry.replace(" ", "").partition(";") for entry in
+                     self.headers.get("Accept-Encoding", "").split(","))
+        compressed = vendor and any(name == "gzip" and quality not in {"q=0", "q=0.0"}
+                                    for name, _, quality in encodings)
+        body = static_asset(path, compressed) if vendor else path.read_bytes()
+        return self.reply(body, mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                          compressed=compressed, vendor=vendor)
 
     def do_POST(self):
         if not self.local() or self.headers.get("X-Alife-Action") != "1":
@@ -237,7 +263,7 @@ def main(argv=None):
     if all((directory / name).is_file() for name in ("Completeness_783.csv", "Connectivity_783.parquet", "annotations.tsv")):
         with station.lock:
             station.setup(download=False)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with LocalHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.station = station
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"Artificial Life Sandbox {__version__}\n{url}\nCtrl+C to exit.", flush=True)
