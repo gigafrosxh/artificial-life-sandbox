@@ -1,0 +1,72 @@
+name: Build and publish release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and publish
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  VERSION_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: windows-x64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.VERSION_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: python scripts/package.py "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.VERSION_TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundle
+          merge-multiple: true
+      - name: Publish binaries and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd bundle
+          sha256sum ./*.zip ./*.tar.gz > SHA256SUMS.txt
+          if gh release view "$VERSION_TAG" > /dev/null 2>&1; then
+            gh release upload "$VERSION_TAG" ./* --clobber
+          else
+            gh release create "$VERSION_TAG" ./* --verify-tag --title "Artificial Life Sandbox $VERSION_TAG" --notes-file ../docs/RELEASE.md
+          fi

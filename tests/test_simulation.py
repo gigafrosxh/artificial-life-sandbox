@@ -1,0 +1,110 @@
+import csv
+import io
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from alife.brain import Brain, DELAY
+from alife.connectome import INPUTS, OUTPUTS, Connectome, load
+from alife.world import World
+
+
+@pytest.fixture
+def mini_graph():
+    # Test fixture only. Application startup always requires the verified FlyWire files.
+    ports = {name: np.array([i], dtype=np.int32) for i, name in enumerate((*INPUTS, *OUTPUTS))}
+    return Connectome(np.arange(len(ports)) + 720575940600000000,
+                      np.array([0] + [1] * len(ports)), ports["feed"],
+                      np.array([95.], dtype=np.float32), ports)
+
+
+def zero_rates():
+    return dict.fromkeys(INPUTS, 0)
+
+
+def test_silence_and_delayed_measured_readout(mini_graph):
+    brain = Brain(mini_graph)
+    silent, count = brain.advance(zero_rates(), 100)
+    assert not count and not any(silent.values())
+    brain.v[0] = 0
+    before, count = brain.advance(zero_rates(), DELAY)
+    assert before["feed"] == 0 and count == 1
+    after, count = brain.advance(zero_rates(), 100)
+    assert after["feed"] > 0 and count == 1
+
+
+def test_reward_rule_is_optional_and_private(mini_graph):
+    control, experiment = Brain(mini_graph), Brain(mini_graph)
+    experiment.plasticity = True
+    for brain in (control, experiment):
+        brain.v[0] = 0
+        brain.advance(zero_rates(), 1, reward=1.)
+    assert control.gains[0] == 1.
+    assert experiment.gains[0] > 1.
+    np.testing.assert_array_equal(mini_graph.weights, [95.])
+
+
+def test_both_bodies_snapshot_replay_and_csv(mini_graph, tmp_path):
+    world = World(mini_graph)
+    fly = world.organisms[world.spawn("fly", 1.3, .7)]
+    human = world.organisms[world.spawn("humanoid", 3, 0)]
+    assert fly.brain.graph is human.brain.graph
+    assert not np.shares_memory(fly.brain.v, human.brain.v)
+    for _ in range(10):
+        world.advance()
+    assert {row["body"] for row in csv.DictReader(io.StringIO(world.export()))} == {"fly", "humanoid"}
+    checkpoint = tmp_path / "checkpoint.json.gz"
+    world.running = True
+    world.save(checkpoint)
+    restored = World.restore(mini_graph, checkpoint)
+    assert restored.steps == world.steps
+    assert not restored.running
+    for _ in range(10):
+        world.advance()
+        restored.advance()
+    assert restored.export() == world.export()
+    np.testing.assert_array_equal(restored.physics.data.qpos, world.physics.data.qpos)
+    np.testing.assert_array_equal(restored.organisms[fly.slot].brain.v, fly.brain.v)
+
+
+def test_environment_interaction_and_physics(mini_graph):
+    world = World(mini_graph)
+    fly = world.organisms[world.spawn("fly", 0, 0)]
+    world.action({"action":"touch", "slot":fly.slot})
+    world.action({"action":"food", "x":0., "y":0.})
+    world.action({"action":"move", "index":0, "x":-3, "y":-4})
+    assert tuple(world.physics.obstacle_positions()[0]) == (-3, -4)
+    world.advance()
+    assert fly.inputs["touch"] > 0 and fly.inputs["sugar"] > 0
+    assert all(geom["owner"] != "humanoid-1" for geom in world.physics.geometry())
+    world.action({"action":"player", "x":0, "y":4})
+    world.action({"action":"walk", "x":1, "y":0})
+    for _ in range(10):
+        world.advance()
+    assert world.physics.state("player")[0][0] > .01
+    assert world.physics.state(fly.name)[0][0] == 0.
+    assert any(contact.geom[0] == 0 for contact in world.physics.data.contact)
+
+
+def test_real_flywire_circuits():
+    source = os.getenv("ALIFE_TEST_DATA")
+    if source is None:
+        pytest.skip("Set ALIFE_TEST_DATA to the verified FlyWire data directory")
+    graph = load(Path(source))
+    assert len(graph.roots) == 138639
+    assert len(graph.targets) == 15091983
+    world = World(graph)
+    fly = world.organisms[world.spawn("fly", 0, 0)]
+    human = world.organisms[world.spawn("humanoid", 3, 3)]
+    world.action({"action":"loom", "slot":fly.slot})
+    world.action({"action":"taste", "slot":human.slot})
+    peaks = {"feed":0., "escape":0.}
+    for _ in range(60):
+        world.advance()
+        peaks["escape"] = max(peaks["escape"], fly.outputs["escape"])
+        peaks["feed"] = max(peaks["feed"], human.outputs["feed"])
+    assert peaks["feed"] > 0 and peaks["escape"] > 0
+    assert fly.distance > .01
+    assert human.distance < .001
