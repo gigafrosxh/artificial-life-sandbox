@@ -22,6 +22,8 @@ def main(platform):
         "--name", name,
         "--add-data", "alife/web:alife/web",
         "--collect-all", "mujoco", "--collect-all", "pyarrow",
+        "--exclude-module", "glfw", "--exclude-module", "OpenGL",
+        "--exclude-module", "scipy", "--exclude-module", "pandas",
         "--recursive-copy-metadata", "mujoco", "--recursive-copy-metadata", "pyarrow",
         "--copy-metadata", "numpy", "launcher.py",
     ], check=True)
