@@ -6,3 +6,9 @@ __pycache__/
 /dist/
 /release/
 *.spec
+/alife/lif.dll
+/alife/lif.dll.lib
+/alife/lif.dll.exp
+/alife/lif.pdb
+/alife/liblif.so
+/alife/liblif.dylib

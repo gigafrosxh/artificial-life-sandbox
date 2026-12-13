@@ -7,16 +7,18 @@ import numpy as np
 import pytest
 
 from alife.brain import Brain, DELAY
-from alife.connectome import INPUTS, OUTPUTS, Connectome, load
+from alife.connectome import INPUTS, OUTPUTS, PROJECTIONS, Connectome, load
+from alife.learning import Conditioning, ODORS, PROBE_END, REWARD_END, features, response
+from alife.native import tick_native
 from alife.world import World
 
 
 @pytest.fixture
 def mini_graph():
     # Test fixture only. Application startup always requires the verified FlyWire files.
-    ports = {name: np.array([i], dtype=np.int32) for i, name in enumerate((*INPUTS, *OUTPUTS))}
+    ports = {name: np.array([i], dtype=np.int32) for i, name in enumerate((*INPUTS, *OUTPUTS, *PROJECTIONS))}
     return Connectome(np.arange(len(ports)) + 720575940600000000,
-                      np.array([0] + [1] * len(ports)), ports["feed"],
+                      np.array([0] + [1] * len(ports), dtype=np.int32), ports["feed"],
                       np.array([95.], dtype=np.float32), ports)
 
 
@@ -44,6 +46,53 @@ def test_reward_rule_is_optional_and_private(mini_graph):
     assert control.gains[0] == 1.
     assert experiment.gains[0] > 1.
     np.testing.assert_array_equal(mini_graph.weights, [95.])
+
+
+@pytest.mark.skipif(tick_native is None, reason="Native kernel was not built")
+def test_native_matches_reference(mini_graph):
+    native, reference = Brain(mini_graph, seed=7), Brain(mini_graph, seed=7, native=False)
+    native.plasticity = reference.plasticity = True
+    rates = zero_rates() | {"sugar": 170., "touch": 90.}
+    for _ in range(10):
+        assert native.advance(rates, 100, .4) == reference.advance(rates, 100, .4)
+        for key in ("g", "v", "until", "gains"):
+            np.testing.assert_allclose(getattr(native, key), getattr(reference, key), atol=1e-6)
+
+
+@pytest.mark.parametrize("rewarded", [0, 1])
+def test_differential_learning_without_reward_during_probes(rewarded):
+    trial = Conditioning(rewarded)
+    weights = [0., 0.]
+    while trial.active:
+        phase = trial.summary()["phase"]
+        odor = trial.summary()["odor"]
+        stimuli = trial.stimuli(zero_rates())
+        assert bool(stimuli["sugar"]) == (
+            phase == "training" and odor == "AB"[rewarded] and PROBE_END <= trial.step < REWARD_END
+        )
+        output = {"orn_a": 60. * bool(stimuli[ODORS[0]]), "orn_b": 60. * bool(stimuli[ODORS[1]]), "feed": 0.}
+        trial.observe(output, weights)
+    stats = trial.summary()
+    assert stats["baseline_a"] == stats["baseline_b"] == 0.
+    paired, unpaired = "ab"[rewarded], "ba"[rewarded]
+    assert stats[f"test_{paired}"] > stats[f"test_{unpaired}"] + .5
+    assert response(weights, (0., 0.)) == 0.
+
+
+def test_learning_state_survives_checkpoint(mini_graph, tmp_path):
+    world = World(mini_graph)
+    slot = world.spawn("fly")
+    world.action({"action":"condition", "slot":slot, "odor":"B"})
+    world.advance()
+    world.organisms[slot].memory[:] = [.2, .4]
+    checkpoint = tmp_path / "learn.json.gz"
+    world.save(checkpoint)
+    restored = World.restore(mini_graph, checkpoint)
+    animal = restored.organisms[slot]
+    assert animal.memory == [.2, .4]
+    assert animal.conditioning.step == 1
+    assert animal.conditioning.rewarded == 1
+    assert not restored.running
 
 
 def test_both_bodies_snapshot_replay_and_csv(mini_graph, tmp_path):
@@ -108,3 +157,10 @@ def test_real_flywire_circuits():
     assert peaks["feed"] > 0 and peaks["escape"] > 0
     assert fly.distance > .01
     assert human.distance < .001
+
+    for paired, odor in enumerate(ODORS):
+        brain = Brain(graph, seed=4070)
+        measured, _ = brain.advance(zero_rates() | {odor:140.}, 2400)
+        pattern = features(measured)
+        assert pattern[paired] > .5 and pattern[1 - paired] == 0.
+        assert measured["dm1"] > 0. or measured["dm2"] > 0.

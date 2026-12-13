@@ -1,4 +1,4 @@
-First experimental release. FlyWire v783, two MuJoCo bodies, live 3D dashboard, local checkpoints, and CSV export.
+Version 0.2.0 adds a guided odor-conditioning lab with separate baseline, training and unrewarded tests, trial CSV export, and individual memory. It includes a native Rust kernel with AVX2 support, a redesigned German dashboard and a fix for loading FlyWire Parquet on Windows.
 
 - **Windows x64** · Extract the ZIP and open **ArtificialLifeSandbox.exe**.
 - **macOS Apple Silicon / Intel** · Extract the matching tar.gz and run **ArtificialLifeSandbox** from Terminal (the executable is unsigned and unnotarized).

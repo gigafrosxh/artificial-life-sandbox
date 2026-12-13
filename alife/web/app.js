@@ -3,12 +3,15 @@ import {OrbitControls} from '/vendor/examples/jsm/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
 const viewport = $('viewport');
-const inputNames = {sugar:'Sugar', water:'Water', loom_left:'Loom · L', loom_right:'Loom · R', touch:'Touch', warm:'Warm', cold:'Cold'};
-const outputNames = {feed:'MN9 · feeding', walk:'DNp09 · walk', left:'DNa02 · left', right:'DNa02 · right', escape:'DNp01 · escape'};
-const bodyName = {fly:'Fruit fly', humanoid:'Humanoid'};
+const inputNames = {sugar:'Zucker', water:'Wasser', loom_left:'Annäherung links', loom_right:'Annäherung rechts', touch:'Berührung', warm:'Wärme', cold:'Kälte', odor_a:'Duft A', odor_b:'Duft B'};
+const outputNames = {feed:'MN9 · Fressen', walk:'DNp09 · Gehen', left:'DNa02 · links', right:'DNa02 · rechts', escape:'DNp01 · Flucht', orn_a:'ORN DM1 · Rezeptor A', orn_b:'ORN DM2 · Rezeptor B', dm1:'DM1 · Duftbahn', dm2:'DM2 · Duftbahn'};
+const bodyName = {fly:'Fruchtfliege', humanoid:'Humanoid'};
 const colors = [0x9bf8cb, 0xffb779, 0xaaaaff, 0xff879e, 0xc2f28b, 0xf3b5f3];
-const format = new Intl.NumberFormat('en');
-let live, selected = 0, mode = 'select', obstacle = null, settingsSet = false, rendering = false;
+const format = new Intl.NumberFormat('de-DE');
+const decimal = new Intl.NumberFormat('de-DE', {minimumFractionDigits:1, maximumFractionDigits:2});
+const percent = new Intl.NumberFormat('de-DE',{style:'percent'});
+let live, selected = 0, mode = 'select', obstacle = null, settingsSet = false, rendering = false, dirty = true;
+let learningPending = false, renderedState = '';
 let camera, controls, scene, renderer, sun, hemi, marker;
 const meshes = new Map(), resources = new Map(), keys = new Set();
 const ray = new THREE.Raycaster();
@@ -19,7 +22,7 @@ function resetCamera() {
   const animal = live?.animals?.find(item => item.organism === selected);
   const x = animal?.x ?? 0, y = animal?.y ?? 0;
   controls.target.set(x, y, 0.25);
-  camera.position.set(x + 8.7, y - 10.6, 8);
+  camera.position.set(x + 7.4, y - 9.1, 6.7);
   controls.update();
 }
 
@@ -28,6 +31,7 @@ function initScene() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.32;
   viewport.prepend(renderer.domElement);
@@ -41,6 +45,7 @@ function initScene() {
   controls.maxPolarAngle = Math.PI * .48;
   controls.minDistance = .9;
   controls.maxDistance = 70;
+  controls.addEventListener('change', () => { dirty = true; });
   resetCamera();
   hemi = new THREE.HemisphereLight(0xc8e7ff, 0x536e60, 2.1);
   sun = new THREE.DirectionalLight(0xffefd2, 2.6);
@@ -50,10 +55,10 @@ function initScene() {
   Object.assign(sun.shadow.camera, {left:-19, right:19, top:19, bottom:-19, far:50});
   sun.shadow.normalBias = .018;
   scene.add(hemi, sun);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), new THREE.MeshStandardMaterial({color:0x294249, roughness:1}));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), new THREE.MeshStandardMaterial({color:0x344744, roughness:1}));
   floor.receiveShadow = true;
   scene.add(floor);
-  for (const [divisions, color] of [[64, 0x345059], [16, 0x4b6267]]) {
+  for (const [divisions, color] of [[64, 0x405751], [16, 0x65746b]]) {
     const grid = new THREE.GridHelper(32, divisions, color, color);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = divisions === 64 ? .006 : .01;
@@ -66,6 +71,7 @@ function initScene() {
     camera.aspect = viewport.clientWidth / Math.max(1, viewport.clientHeight);
     camera.updateProjectionMatrix();
     renderer.setSize(viewport.clientWidth, viewport.clientHeight, false);
+    dirty = true;
   }).observe(viewport);
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
@@ -80,7 +86,10 @@ function initScene() {
       controls.target.z += climb;
     }
     controls.update();
-    renderer.render(scene, camera);
+    if (dirty) {
+      renderer.render(scene, camera);
+      dirty = false;
+    }
   });
   let down;
   renderer.domElement.addEventListener('pointerdown', event => { down = [event.clientX, event.clientY]; });
@@ -130,6 +139,11 @@ function dispose(node) {
 
 function drawScene(data, animal) {
   if (!rendering) return;
+  const signature = [data.revision, selected, mode, obstacle].join('/');
+  if (signature === renderedState) return;
+  renderedState = signature;
+  renderer.shadowMap.needsUpdate = true;
+  dirty = true;
   hemi.intensity = .55 + 1.7 * data.light;
   sun.intensity = .2 + 2.55 * data.light;
   scene.background.set(0x18272e).multiplyScalar(.50 + data.light * .5);
@@ -178,7 +192,8 @@ function drawScene(data, animal) {
   marker.visible = !!animal;
   if (animal) {
     marker.position.set(animal.x, animal.y, .025);
-    marker.material.color.setHex(colors[selected]);
+    const cue = animal.odor_a > 0 ? 0xeeb883 : animal.odor_b > 0 ? 0x83ccc8 : colors[selected];
+    marker.material.color.setHex(cue);
   }
 }
 
@@ -195,7 +210,8 @@ function clickArena(event) {
     const match = /^block-(\d+)$/.exec(hit?.userData.name ?? '');
     if (obstacle === null && match) {
       obstacle = Number(match[1]);
-      $('tool-hint').textContent = 'Click the destination on the floor.';
+      $('tool-hint').textContent = 'Klicke auf das Ziel am Boden.';
+      drawScene(live,live.animals.find(item => item.organism === selected));
     } else if (obstacle !== null && target) {
       send('move', {index:obstacle, x:target.x, y:target.y});
       setMode('move');
@@ -253,7 +269,7 @@ function buildRows(id, names, max) {
 }
 
 function showValue(name, value, percent = false) {
-  $('value-' + name).textContent = value == null ? '—' : percent ? Math.round(value * 100) + '%' : value.toFixed(1);
+  $('value-' + name).textContent = value == null ? '—' : percent ? Math.round(value * 100) + ' %' : decimal.format(value);
   $('bar-' + name).value = value ?? 0;
 }
 
@@ -296,17 +312,43 @@ function showAnimal(animal) {
   for (const key of ['energy','hunger','thirst']) showValue(key, animal?.[key], true);
   for (const key of [...Object.keys(inputNames), ...Object.keys(outputNames)]) showValue(key, animal?.[key]);
   for (const [name,unit] of Object.entries({speed:' m/s',distance:' m',food_intake:''})) {
-    $('stat-' + name).textContent = animal ? animal[name].toFixed(2) + unit : '—';
+    $('stat-' + name).textContent = animal ? decimal.format(animal[name]) + unit : '—';
   }
-  $('spikes').textContent = (animal ? format.format(animal.spikes) : '—') + ' spikes';
+  $('spikes').textContent = (animal ? format.format(animal.spikes) : '—') + ' Spikes';
   document.querySelectorAll('[data-individual]').forEach(button => {button.disabled = !animal;});
+  showLearning(animal);
   drawRaster(animal);
+}
+
+function showLearning(animal) {
+  const learning = animal?.learning;
+  const active = Boolean(learning?.active);
+  const phases = {baseline:'Vorhermessung',training:'Training',test:'Test ohne Zucker',complete:'Abgeschlossen',stopped:'Abgebrochen'};
+  $('learn-phase').textContent = phases[learning?.phase] ?? 'Bereit';
+  $('learn-phase').classList.toggle('phase-active',active);
+  $('train').textContent = active ? 'Versuch abbrechen' : 'Versuch starten';
+  $('train').disabled = !animal || learningPending;
+  $('rewarded-odor').disabled = !animal || active;
+  $('odor_a').disabled = !animal || active;
+  $('odor_b').disabled = !animal || active;
+  if (active) $('rewarded-odor').value = learning.rewarded;
+  $('learn-progress').value = learning?.progress ?? 0;
+  $('learn-count').textContent = (learning?.trials ?? 0) + ' / ' + (learning?.total ?? 22) + ' Durchläufe';
+  $('learn-cue').hidden = !active;
+  $('learn-cue').textContent = animal?.sugar > 0 ? 'Zuckerreiz' : animal?.odor_a > 0 ? 'Duft A' : animal?.odor_b > 0 ? 'Duft B' : 'Reizpause';
+  $('conditioned-feed').textContent = animal ? percent.format(animal.conditioned_feed) : '—';
+  for (const id of ['baseline_a','baseline_b','test_a','test_b']) {
+    const value = learning?.[id];
+    $(id).textContent = value == null ? '—' : percent.format(value);
+    $(id).style.setProperty('--response', ((value ?? 0) * 100).toFixed(1) + '%');
+  }
+  $('learning-export').setAttribute('aria-disabled',String(!learning?.trials));
 }
 
 function update(data) {
   live = data;
   $('version').textContent = 'v' + data.version;
-  $('connection').textContent = 'Local';
+  $('connection').textContent = 'Lokal';
   $('connection').classList.add('online');
   $('setup').hidden = data.ready;
   if (!data.ready) {
@@ -326,15 +368,15 @@ function update(data) {
     updateLabels();
     settingsSet = true;
   }
-  $('run').textContent = data.running ? 'Ⅱ Pause simulation' : '▶ Run simulation';
+  $('run').textContent = data.running ? 'Ⅱ Pausieren' : '▶ Starten';
   $('run-dot').classList.toggle('active',data.running);
-  $('run-state').textContent = data.running ? 'RUNNING' : 'PAUSED';
-  $('clock').textContent = String(Math.floor(data.time/60)).padStart(2,'0') + ':' + (data.time % 60).toFixed(2).padStart(5,'0');
+  $('run-state').textContent = data.running ? 'LÄUFT' : 'PAUSIERT';
+  $('clock').textContent = String(Math.floor(data.time/60)).padStart(2,'0') + ':' + (data.time % 60).toFixed(2).padStart(5,'0').replace('.',',');
   $('count').textContent = data.animals.length + ' / 6';
-  $('light').textContent = Math.round(data.light * 100) + '% light';
-  $('player').textContent = data.player ? 'Player on' : 'Player off';
-  $('network-label').textContent = format.format(data.population) + ' neurons · ' + format.format(data.edges) + ' edges';
-  $('performance').textContent = data.running ? 'Measured speed ' + data.throughput.toFixed(2) + '×' : 'Simulation paused';
+  $('light').textContent = percent.format(data.light) + ' Licht';
+  $('player').textContent = data.player ? 'Spieler an' : 'Spieler aus';
+  $('network-label').textContent = format.format(data.population) + ' Neuronen · ' + format.format(data.edges) + ' Verbindungen';
+  $('performance').textContent = data.backend + ' · ' + (data.running ? decimal.format(data.throughput) + '× gemessen' : 'Simulation pausiert');
   const animal = data.animals.find(item => item.organism === selected) ?? data.animals[0];
   if (animal) selected = animal.organism;
   const signature = data.animals.map(item => item.organism + item.body).join('/');
@@ -352,13 +394,14 @@ function setMode(next) {
   mode = next;
   obstacle = null;
   document.querySelectorAll('[data-tool]').forEach(button => button.setAttribute('aria-pressed',String(button.dataset.tool === mode)));
-  $('tool-hint').textContent = {select:'Click an organism to inspect it.', food:'Click the floor to place food.',
-    water:'Click the floor to place water.', move:'Click a block, then its destination.'}[next];
+  $('tool-hint').textContent = {select:'Klicke auf ein Tier, um es auszuwählen.', food:'Klicke auf den Boden, um Nahrung zu platzieren.',
+    water:'Klicke auf den Boden, um Wasser zu platzieren.', move:'Klicke auf einen Block und dann auf sein Ziel.'}[next];
+  if (live?.ready) drawScene(live,live.animals.find(item => item.organism === selected));
 }
 
 function updateLabels() {
   $('temperature-label').value = $('temperature').value + ' °C';
-  $('gain-label').value = Number($('gain').value).toFixed(1) + '×';
+  $('gain-label').value = decimal.format(Number($('gain').value)) + '×';
 }
 
 function settings() {
@@ -366,10 +409,10 @@ function settings() {
     temperature:Number($('temperature').value),day_cycle:$('day_cycle').checked,plasticity:$('plasticity').checked});
 }
 
-buildRows('meters',{energy:'Energy',hunger:'Hunger',thirst:'Thirst'},1);
+buildRows('meters',{energy:'Energie',hunger:'Hunger',thirst:'Durst'},1);
 buildRows('inputs',inputNames,250);
 buildRows('outputs',outputNames,100);
-for (const [name,text] of Object.entries({speed:'Speed',distance:'Travel',food_intake:'Food intake'})) {
+for (const [name,text] of Object.entries({speed:'Tempo',distance:'Weg',food_intake:'Nahrung'})) {
   const slot = document.createElement('div');
   const label = document.createElement('dt');
   label.textContent = text;
@@ -382,8 +425,12 @@ for (const [name,text] of Object.entries({speed:'Speed',distance:'Travel',food_i
 try {
   initScene();
 } catch (error) {
-  $('notice').textContent = 'The 3D view requires WebGL 2. ' + error.message;
+  $('notice').textContent = 'Die 3D-Ansicht benötigt WebGL 2. ' + error.message;
 }
+$('help').onclick = () => {
+  $('camera-help').hidden = !$('camera-help').hidden;
+  $('help').setAttribute('aria-expanded',String(!$('camera-help').hidden));
+};
 $('reset-camera').onclick = resetCamera;
 $('install').onclick = () => { $('install').disabled = true; send('setup'); };
 $('run').onclick = () => send('run');
@@ -402,11 +449,44 @@ $('spawn').onclick = async () => {
   if (result?.slot != null) selected = result.slot;
 };
 $('subject').onchange = () => select(Number($('subject').value));
-for (const action of ['touch','loom','taste','remove']) $(action).onclick = () => send(action,{slot:selected});
+for (const action of ['touch','loom','taste','remove','odor_a','odor_b']) $(action).onclick = () => send(action,{slot:selected});
+$('train').onclick = async () => {
+  const animal = live?.animals.find(item => item.organism === selected);
+  if (!animal || learningPending) return;
+  learningPending = true;
+  $('train').disabled = true;
+  const active = animal.learning?.active;
+  await send(active ? 'condition_stop' : 'condition',{slot:selected,odor:$('rewarded-odor').value});
+  learningPending = false;
+};
+const tabs = [...document.querySelectorAll('[role=tab]')];
+function activateTab(tab) {
+  for (const item of tabs) {
+    const selected = item === tab;
+    item.setAttribute('aria-selected',String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    $(item.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+tabs.forEach((tab,index) => {
+  tab.onclick = () => activateTab(tab);
+  tab.onkeydown = event => {
+    const next = {ArrowLeft:(index+tabs.length-1)%tabs.length,ArrowRight:(index+1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    activateTab(tabs[next]);
+    tabs[next].focus();
+  };
+});
 for (const id of ['speed','temperature','gain','day_cycle','plasticity']) $(id).onchange = settings;
 for (const id of ['temperature','gain']) $(id).oninput = updateLabels;
 document.querySelectorAll('[data-tool]').forEach(button => button.onclick = () => setMode(button.dataset.tool));
 window.addEventListener('keydown', event => {
+  if (event.code === 'Space' && !event.repeat && live?.ready &&
+      !document.activeElement?.matches('button,input,select,a')) {
+    event.preventDefault();
+    send('run');
+  }
   if (document.activeElement !== viewport) return;
   const key = event.key.toLowerCase();
   if ('wasdqe'.includes(key) && key.length === 1) {
@@ -428,10 +508,10 @@ async function poll() {
     if (!response.ok) throw new Error('Status unavailable');
     update(await response.json());
   } catch {
-    $('connection').textContent = 'Disconnected';
+    $('connection').textContent = 'Getrennt';
     $('connection').classList.remove('online');
   } finally {
-    setTimeout(poll,live?.ready ? 100 : 400);
+    setTimeout(poll,live?.running ? 100 : 300);
   }
 }
 poll();

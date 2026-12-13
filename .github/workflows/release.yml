@@ -37,8 +37,12 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
+      - run: python scripts/build_native.py
       - run: python -m pytest -q
+      - run: python launcher.py --data-dir .data --fetch-data
       - run: python scripts/package.py "${{ matrix.platform }}"
+        env:
+          ALIFE_TEST_DATA: .data
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}

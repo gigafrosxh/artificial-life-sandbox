@@ -8,21 +8,24 @@ import math
 import os
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import mujoco as mj
 import numpy as np
 
-from .brain import Brain, STEP_MS
-from .connectome import INPUTS, OUTPUTS
+from .brain import Brain, DELAY, READOUT, STEP_MS
+from .connectome import INPUTS
+from .learning import ODORS, Conditioning, features, response
+from .native import tick_native
 from .physics import DT, LIMIT, OBSTACLES, SLOTS, Physics
 
 SAVE_FORMAT = 1
 DAY = 180.0
 CSV_COLUMNS = ("time", "organism", "body", "x", "y", "z", "yaw", "speed", "distance",
                "hunger", "thirst", "energy", "food_intake", "water_intake", "spikes",
-               "light", "temperature", *INPUTS, *OUTPUTS)
+               "light", "temperature", *INPUTS, *READOUT, "conditioned_feed")
+LEGACY_CSV_COLUMNS = tuple(key for key in CSV_COLUMNS if key not in (*ODORS, "dm1", "dm2", "orn_a", "orn_b", "conditioned_feed"))
 
 
 @dataclass
@@ -40,8 +43,13 @@ class Organism:
     distance: float = 0.0
     food_intake: float = 0.0
     water_intake: float = 0.0
+    odor_a: float = 0.0
+    odor_b: float = 0.0
+    memory: list = field(default_factory=lambda: [0., 0.])
+    conditioned_feed: float = 0.
+    conditioning: Conditioning | None = None
     inputs: dict = field(default_factory=lambda: dict.fromkeys(INPUTS, 0.0))
-    outputs: dict = field(default_factory=lambda: dict.fromkeys(OUTPUTS, 0.0))
+    outputs: dict = field(default_factory=lambda: dict.fromkeys(READOUT, 0.0))
 
     @property
     def name(self):
@@ -135,8 +143,10 @@ class World:
             "loom_left": loom[0], "loom_right": loom[1], "touch": animal.touch,
             "warm": min(1., max(0., (temperature - 27) / 10)),
             "cold": min(1., max(0., (20 - temperature) / 10)),
+            "odor_a": animal.odor_a,
+            "odor_b": animal.odor_b,
         }
-        scale = (170, 105, 78, 78, 35, 85, 85)
+        scale = (170, 105, 78, 78, 35, 85, 85, 140, 140)
         animal.inputs = {name: min(250., self.gain * rate * levels[name])
                          for name, rate in zip(INPUTS, scale)}
         return food, food_dist, water, water_dist
@@ -147,15 +157,23 @@ class World:
         obstacles = self.physics.obstacle_positions()
         for animal in self.organisms.values():
             food, food_dist, water, water_dist = self.sensors(animal, light, temperature, obstacles)
-            animal.outputs, _ = animal.brain.advance(animal.inputs, round(DT * 1000 / STEP_MS), animal.reward)
+            trial = animal.conditioning
+            testing = trial is not None and trial.active
+            if testing:
+                animal.inputs = trial.stimuli(animal.inputs)
+            animal.outputs, _ = animal.brain.advance(animal.inputs, round(DT * 1000 / STEP_MS),
+                                                     0. if testing else animal.reward)
             out = animal.outputs
-            feed = min(1., out["feed"] / 12.)
+            animal.conditioned_feed = response(animal.memory, features(out))
+            if testing:
+                trial.observe(out, animal.memory)
+            feed = max(min(1., out["feed"] / 12.), animal.conditioned_feed)
             forward = min(1., out["walk"] / 23.) * (.25 + .75 * animal.energy)
             steer = min(1., max(-1., (out["left"] - out["right"]) / 20.))
             jump = min(1., out["escape"] / 12.)
             self.physics.drive(animal.name, forward, steer, jump)
-            consumed = self.consume(food, food_dist, feed, .68)
-            hydrated = self.consume(water, water_dist, feed, .72)
+            consumed = 0. if testing else self.consume(food, food_dist, feed, .68)
+            hydrated = 0. if testing else self.consume(water, water_dist, feed, .72)
             animal.reward = min(1., (consumed + hydrated) * 100) - .2 * animal.touch
             animal.food_intake += consumed
             animal.water_intake += hydrated
@@ -165,6 +183,8 @@ class World:
             animal.touch *= .965
             animal.looming *= .975
             animal.sugar_pulse *= .982
+            animal.odor_a *= .965
+            animal.odor_b *= .965
         vector = self.player_vector if time.monotonic() < self.player_deadline else (0., 0.)
         self.physics.control_player(*vector)
         self.physics.advance()
@@ -194,6 +214,8 @@ class World:
             "water_intake": animal.water_intake, "spikes": animal.brain.spike_total,
             "light": self.daylight, "temperature": self.temperature + 5 * (self.daylight - .5),
             **animal.inputs, **animal.outputs, "raster": animal.brain.raster,
+            "conditioned_feed": animal.conditioned_feed,
+            "learning": animal.conditioning.summary() if animal.conditioning else None,
             "neural_ms": round(animal.brain.tick * STEP_MS, 1),
         }
 
@@ -203,6 +225,7 @@ class World:
             "gain": self.gain, "temperature": self.temperature, "day_cycle": self.day_cycle,
             "plasticity": self.plasticity, "light": self.daylight, "resources": self.resources,
             "population": len(self.graph.roots), "edges": len(self.graph.targets),
+            "backend": "Rust" if tick_native else "NumPy",
             "ports": {key: len(ids) for key, ids in self.graph.ports.items()},
             "player": "player" in self.physics.active, "geometries": self.physics.geometry(),
             "animals": [self.telemetry(animal) for animal in self.organisms.values()],
@@ -213,6 +236,17 @@ class World:
         writer = csv.writer(stream)
         writer.writerow(CSV_COLUMNS)
         writer.writerows(self.history)
+        return stream.getvalue()
+
+    def export_learning(self):
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, ("organism", "trial", "phase", "odor", "reward",
+                                         "response", "mn9_hz", "orn_pattern_a", "orn_pattern_b",
+                                         "dm1_hz", "dm2_hz"))
+        writer.writeheader()
+        for slot, animal in self.organisms.items():
+            if animal.conditioning:
+                writer.writerows(dict(row, organism=slot) for row in animal.conditioning.trials)
         return stream.getvalue()
 
     def save(self, path: Path):
@@ -227,6 +261,8 @@ class World:
         for animal in self.organisms.values():
             brain = animal.brain
             row = {key: value for key, value in vars(animal).items() if key != "brain"}
+            if animal.conditioning:
+                row["conditioning"] = asdict(animal.conditioning)
             row["brain"] = {"tick": brain.tick, "spike_total": brain.spike_total, "raster": brain.raster,
                             "rng": brain.rng.bit_generator.state,
                             "pending": [events.tolist() for events in brain.pending]}
@@ -251,7 +287,11 @@ class World:
         for key in ("seed", "next_resource", "next_seed", "speed", "gain", "temperature",
                     "day_cycle", "plasticity", "steps", "resources"):
             setattr(world, key, payload[key])
-        world.history.extend(payload["history"])
+        for row in payload["history"]:
+            if len(row) == len(LEGACY_CSV_COLUMNS):
+                old = dict(zip(LEGACY_CSV_COLUMNS, row))
+                row = [old.get(key, 0.) for key in CSV_COLUMNS]
+            world.history.append(tuple(row))
         for row in payload["animals"]:
             saved = row.pop("brain")
             brain = Brain(graph)
@@ -259,9 +299,18 @@ class World:
             brain.rng.bit_generator.state = saved["rng"]
             for key in ("tick", "spike_total", "raster"):
                 setattr(brain, key, saved[key])
-            for key in ("v", "g", "until", "gains", "output_trace"):
+            for key in ("v", "g", "until", "gains"):
                 getattr(brain, key)[:] = saved[key]
-            brain.pending = [np.array(events, dtype=np.int32) for events in saved["pending"]]
+            brain.output_trace[:len(saved["output_trace"])] = saved["output_trace"]
+            queue = [np.asarray(events, dtype=np.int64) for events in saved["pending"]]
+            if len(queue) != DELAY or any(events.ndim != 1 or np.any(events < 0)
+                                          or np.any(events >= len(graph.roots)) for events in queue):
+                raise ValueError("Invalid pending spikes in checkpoint.")
+            brain.pending = [events.astype(np.int32) for events in queue]
+            row["inputs"] = dict.fromkeys(INPUTS, 0.) | row["inputs"]
+            row["outputs"] = dict.fromkeys(READOUT, 0.) | row["outputs"]
+            if row.get("conditioning"):
+                row["conditioning"] = Conditioning(**row["conditioning"])
             animal = Organism(brain=brain, **row)
             world.physics.activate(animal.name, 0., 0.)
             world.organisms[animal.slot] = animal
@@ -314,6 +363,20 @@ class World:
         elif action in {"touch", "loom", "taste"}:
             target = self.organisms[int(command["slot"])]
             setattr(target, {"touch": "touch", "loom": "looming", "taste": "sugar_pulse"}[action], 1.)
+        elif action in ODORS:
+            setattr(self.organisms[int(command["slot"])], action, 1.)
+        elif action == "condition":
+            animal = self.organisms[int(command["slot"])]
+            if animal.conditioning and animal.conditioning.active:
+                raise ValueError("Für dieses Tier läuft bereits ein Lernversuch.")
+            if command["odor"] not in {"A", "B"}:
+                raise ValueError("Wähle Duft A oder B.")
+            animal.conditioning = Conditioning(int(command["odor"] == "B"))
+            self.running = True
+        elif action == "condition_stop":
+            trial = self.organisms[int(command["slot"])].conditioning
+            if trial and trial.active:
+                trial.stopped = True
         elif action == "player":
             if "player" in self.physics.active:
                 self.physics.deactivate("player")

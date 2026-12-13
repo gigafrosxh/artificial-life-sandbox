@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,79 +12,106 @@
 <body>
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1e3b35"/><path d="M6 17h5l3-7 4 14 3-7h5" stroke="#88f3cb" stroke-width="1.7" fill="none"/></svg>
-      <div><h1>Artificial Life Sandbox</h1><p>FlyWire sensorimotor laboratory</p></div>
+      <div><h1>Artificial Life Sandbox</h1><p>Interaktives FlyWire-Labor</p></div>
     </div>
-    <div class="header-end"><span class="chip"><i></i><span id="connection">Connecting</span></span><span class="version" id="version"></span></div>
+    <div class="header-end"><span class="chip"><i></i><span id="connection">Verbindet …</span></span><span class="version" id="version"></span></div>
   </header>
   <main>
+    <div class="session-bar">
+      <div class="session-heading"><span class="source-tag">FLYWIRE / V783</span><h2>Versuchsarena</h2></div>
+      <div class="session-actions">
+        <button class="primary" id="run" data-live disabled>▶ Starten</button>
+        <button id="step" data-live disabled title="100 ms Simulationszeit">Einzelschritt</button>
+        <label class="inline">Tempo <select id="speed" data-live disabled><option value=".25">0,25×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      </div>
+    </div>
     <div class="workspace">
       <section class="panel arena">
-        <div class="panel-title"><div><h2>Environment</h2><p>MuJoCo arena</p></div>
-          <div class="tools"><button id="reset-camera" title="Reset camera">Reset view</button><button id="player" data-live disabled>Player off</button></div>
+        <div class="panel-title"><div><h2>3D-Ansicht</h2></div>
+          <div class="tools"><button id="reset-camera" title="Kamera auf das ausgewählte Tier zentrieren">Tier finden</button><button id="player" data-live disabled>Spieler aus</button><button id="help" type="button" aria-expanded="false" aria-controls="camera-help">Steuerung</button></div>
         </div>
-        <div id="viewport" aria-label="Interactive 3D simulation environment" tabindex="0">
-          <div class="hud"><span><i id="run-dot"></i><b id="run-state">STANDBY</b></span><span id="clock">00:00.00</span></div>
-          <div class="legend"><span><i class="fly-key"></i> Organism</span><span><i class="food-key"></i> Food</span><span><i class="water-key"></i> Water</span></div>
+        <div id="viewport" aria-label="Interaktive 3D-Versuchsarena" tabindex="0">
+          <div class="hud"><span><i id="run-dot"></i><b id="run-state">BEREIT</b></span><span id="clock">00:00,00</span></div>
+          <div class="legend"><span><i class="fly-key"></i> Tier</span><span><i class="food-key"></i> Nahrung</span><span><i class="water-key"></i> Wasser</span></div>
+          <div class="camera-help" id="camera-help" hidden>Ziehen zum Drehen, rechte Maustaste zum Verschieben, Mausrad zum Zoomen. Nach Klick in die Arena steuert WASD die freie Kamera oder den Spieler. Leertaste startet und pausiert.</div>
           <div class="setup" id="setup">
             <div class="setup-content">
               <span class="source-tag">FLYWIRE · SNAPSHOT 783</span>
-              <h2>Connect a real fly brain</h2>
-              <p>Install 130 MiB of signed connectivity and cell annotations. The files are verified and stored locally.</p>
-              <button id="install" class="primary" disabled>Install FlyWire data</button>
-              <p class="setup-status" id="setup-status" role="status">Connecting to the local simulator…</p>
-              <small>Use is subject to the <a href="https://flywire.ai/guidelines" target="_blank" rel="noreferrer">FlyWire data terms</a>.</small>
+              <h2>FlyWire-Daten einrichten</h2>
+              <p>Die Einrichtung lädt und prüft rund 130 MiB. Danach läuft die Simulation offline.</p>
+              <button id="install" class="primary" disabled>FlyWire-Daten laden</button>
+              <p class="setup-status" id="setup-status" role="status">Verbindung zum lokalen Simulator …</p>
+              <small><a href="https://flywire.ai/guidelines" target="_blank" rel="noreferrer">FlyWire-Datenbedingungen</a></small>
             </div>
           </div>
         </div>
-        <div class="arena-tools">
-          <div class="tools"><button class="primary" id="run" data-live disabled>▶ Run simulation</button><button id="step" data-live disabled>Step 100 ms</button>
-            <label class="inline">Target <select id="speed" data-live disabled><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
-          </div>
-          <p>Drag to orbit · Right drag to pan · Scroll to zoom</p>
-        </div>
         <div class="arena-tools placement">
           <div class="tools mode-group">
-            <button data-tool="select" aria-pressed="true" data-live disabled>Select</button>
-            <button data-tool="food" aria-pressed="false" data-live disabled>+ Food</button>
-            <button data-tool="water" aria-pressed="false" data-live disabled>+ Water</button>
-            <button data-tool="move" aria-pressed="false" data-live disabled>Move block</button>
+            <button data-tool="select" aria-pressed="true" data-live disabled>Auswählen</button>
+            <button data-tool="food" aria-pressed="false" data-live disabled>+ Nahrung</button>
+            <button data-tool="water" aria-pressed="false" data-live disabled>+ Wasser</button>
+            <button data-tool="move" aria-pressed="false" data-live disabled>Block bewegen</button>
           </div>
-          <p id="tool-hint">Click an organism to inspect it.</p>
+          <p id="tool-hint">Klicke auf ein Tier, um es auszuwählen.</p>
         </div>
       </section>
-      <aside class="inspector">
-        <section class="panel organism">
-          <div class="panel-title"><div><h2>Organism</h2><p>Individual sensorimotor state</p></div><b class="badge" id="count">0 / 6</b></div>
+      <aside class="inspector panel">
+        <div class="inspector-top"><label for="subject">Ausgewähltes Tier</label><b class="badge" id="count">0 / 6</b>
+          <select id="subject" data-live disabled><option>—</option></select>
+        </div>
+        <div class="inspector-tabs" role="tablist" aria-label="Laboransichten">
+          <button type="button" role="tab" id="tab-learn" aria-selected="true" aria-controls="learn-panel">Lernen</button>
+          <button type="button" role="tab" id="tab-animal" aria-selected="false" aria-controls="animal-panel" tabindex="-1">Tier</button>
+          <button type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="settings-panel" tabindex="-1">Einstellungen</button>
+        </div>
+        <section class="learning" id="learn-panel" role="tabpanel" aria-labelledby="tab-learn">
           <div class="panel-content">
-            <div class="split"><select id="subject" aria-label="Selected organism" data-live disabled><option>—</option></select><button id="remove" data-individual disabled title="Remove selected organism">Remove</button></div>
-            <div class="split spawn"><select id="body" aria-label="New body" data-live disabled><option value="fly">Fruit fly</option><option value="humanoid">Humanoid</option></select><button id="spawn" data-live disabled>+ Spawn</button></div>
-            <div class="meter" id="meters"></div>
-            <dl class="stats" id="stats"></dl>
-            <div class="stimuli"><button id="touch" data-individual disabled>Touch</button><button id="loom" data-individual disabled>Looming</button><button id="taste" data-individual disabled>Sugar pulse</button></div>
+            <div class="learning-heading"><h2>Duftgedächtnis</h2><b class="badge" id="learn-phase">Bereit</b></div>
+            <p class="learning-copy">Die Fliege erlebt einen Duft zusammen mit Zucker. Danach misst der Test die Fressreaktion auf beide Düfte bei ausbleibender Belohnung.</p>
+            <div class="learning-controls"><label>Mit Zucker koppeln<select id="rewarded-odor" data-individual disabled><option>A</option><option>B</option></select></label><button id="train" class="primary" data-individual disabled>Versuch starten</button></div>
+            <div class="training-progress"><progress id="learn-progress" max="1" value="0" aria-label="Versuchsfortschritt"></progress><span id="learn-count">0 / 22 Versuche</span></div>
+            <p class="learning-cue" id="learn-cue" hidden></p>
+            <div class="learning-result">
+              <p>Gelernte Fressreaktion <span>0–100 %</span></p>
+              <table><thead><tr><th scope="col">Duft</th><th scope="col">Vorher</th><th scope="col">Nachher</th></tr></thead><tbody>
+              <tr><th scope="row"><i class="odor-a"></i>A</th><td id="baseline_a">—</td><td id="test_a">—</td></tr>
+              <tr><th scope="row"><i class="odor-b"></i>B</th><td id="baseline_b">—</td><td id="test_b">—</td></tr>
+              </tbody></table>
+            </div>
+            <div class="condition-live"><span>Aktuelle gelernte Reaktion</span><strong id="conditioned-feed">—</strong></div>
+            <div class="tools learning-actions"><button id="odor_a" data-individual disabled>Duft A geben</button><button id="odor_b" data-individual disabled>Duft B geben</button><a class="button" id="learning-export" href="/api/learning" aria-disabled="true">Lern-CSV</a></div>
+            <p class="learning-note">Die Auslese lernt aus FlyWire-Spikes der Duftrezeptoren.</p>
           </div>
         </section>
-        <section class="panel conditions">
-          <div class="panel-title"><div><h2>Experiment</h2><p>Environment and recording</p></div><b class="badge" id="light">—</b></div>
+        <section class="organism" id="animal-panel" role="tabpanel" aria-labelledby="tab-animal" hidden>
           <div class="panel-content">
-            <label class="setting">Base temperature <output id="temperature-label">23 °C</output><input id="temperature" type="range" min="5" max="42" value="23" step="1" data-live disabled></label>
-            <label class="setting">Sensory gain <output id="gain-label">1.0×</output><input id="gain" type="range" min="0" max="3" value="1" step=".1" data-live disabled></label>
-            <label class="toggle"><input id="day_cycle" type="checkbox" checked data-live disabled> Day–night cycle</label>
-            <label class="toggle"><input id="plasticity" type="checkbox" data-live disabled> Experimental plasticity</label>
-            <div class="tools files"><button id="save" data-live disabled>Save</button><button id="load" data-live disabled>Restore</button><a class="button" id="export" href="/api/export" aria-disabled="true">Export CSV</a></div>
+            <div class="split spawn"><select id="body" aria-label="Körper für neues Tier" data-live disabled><option value="fly">Fruchtfliege</option><option value="humanoid">Humanoid</option></select><button id="spawn" data-live disabled>+ Hinzufügen</button></div>
+            <div class="meter" id="meters"></div>
+            <dl class="stats" id="stats"></dl>
+            <div class="stimuli"><button id="touch" data-individual disabled>Berührung</button><button id="loom" data-individual disabled>Annäherung</button><button id="taste" data-individual disabled>Zuckerreiz</button><button id="remove" data-individual disabled>Tier entfernen</button></div>
+          </div>
+        </section>
+        <section class="conditions" id="settings-panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+          <div class="panel-content">
+            <label class="setting">Grundtemperatur <output id="temperature-label">23 °C</output><input id="temperature" type="range" min="5" max="42" value="23" step="1" data-live disabled></label>
+            <label class="setting">Reizverstärkung <output id="gain-label">1,0×</output><input id="gain" type="range" min="0" max="3" value="1" step=".1" data-live disabled></label>
+            <label class="toggle"><input id="day_cycle" type="checkbox" checked data-live disabled> Tag und Nacht <b class="badge" id="light">—</b></label>
+            <label class="toggle"><input id="plasticity" type="checkbox" data-live disabled> Experimentelle FlyWire-Plastizität</label>
+            <div class="tools files"><button id="save" data-live disabled>Speichern</button><button id="load" data-live disabled>Laden</button><a class="button" id="export" href="/api/export" aria-disabled="true">Messdaten-CSV</a></div>
           </div>
         </section>
       </aside>
       <section class="panel signal-panel">
-        <div class="panel-title"><div><h2>Neural activity</h2><p id="network-label">Whole-brain LIF · FlyWire v783</p></div><b class="badge" id="spikes">— spikes</b></div>
+        <div class="panel-title"><div><h2>Neuronale Aktivität</h2><p id="network-label">LIF-Gehirn · FlyWire v783</p></div><b class="badge" id="spikes">— Spikes</b></div>
         <div class="signal-body">
-          <div class="raster-wrap"><div class="signal-heading">Spike raster <span>Last 500 ms · sampled events</span></div><canvas id="raster" aria-label="Sampled spikes over the last 500 milliseconds"></canvas><div class="raster-axis"><span>−500 ms</span><span>now</span></div></div>
-          <div class="channels"><div class="signal-heading">Sensory input <span>Hz</span></div><div id="inputs"></div></div>
-          <div class="channels"><div class="signal-heading">Motor readout <span>Hz</span></div><div id="outputs"></div></div>
+          <div class="raster-wrap"><div class="signal-heading">Spike-Raster <span>Stichprobe · 500 ms</span></div><canvas id="raster" aria-label="Stichprobe neuronaler Spikes der letzten 500 Millisekunden"></canvas><div class="raster-axis"><span>−500 ms</span><span>jetzt</span></div></div>
+          <div class="channels"><div class="signal-heading">Sinnesreize <span>Hz</span></div><div id="inputs"></div></div>
+          <div class="channels"><div class="signal-heading">Neuronaler Ausgang <span>Hz</span></div><div id="outputs"></div></div>
         </div>
       </section>
     </div>
     <p class="notice" role="status" id="notice"></p>
   </main>
-  <footer><span>FlyWire v783 · Shiu et al. LIF · Experimental embodiment</span><span id="performance">Awaiting data</span></footer>
+  <footer><span>FlyWire v783 · LIF nach Shiu et al. · Experimentelle Körper</span><span id="performance">Warte auf Daten</span></footer>
 </body>
 </html>

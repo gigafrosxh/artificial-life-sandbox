@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 
 from . import __version__
 from .connectome import load, prepare
+from .native import tick_native
 from .physics import DT, Physics
 from .world import World
 
@@ -41,13 +42,14 @@ class Station:
         self.closed = threading.Event()
         self.world = None
         self.loading = False
-        self.message = "Install or open FlyWire v783."
+        self.message = "FlyWire v783 ist bereit zur Einrichtung."
         self.throughput = 0.
+        self.revision = 0
         threading.Thread(target=self.worker, daemon=True).start()
 
     def setup(self, download):
         self.loading = True
-        self.message = "Opening FlyWire v783 …"
+        self.message = "FlyWire v783 wird geöffnet …"
 
         def progress(message):
             with self.lock:
@@ -57,7 +59,7 @@ class Station:
             try:
                 if download:
                     prepare(self.directory, progress)
-                progress("Indexing the signed FlyWire graph …")
+                progress("FlyWire-Verbindungen werden geladen …")
                 graph = load(self.directory)
                 world = World(graph)
                 world.spawn("fly")
@@ -86,13 +88,17 @@ class Station:
                     except Exception as error:
                         logging.exception("Simulation paused after an error")
                         world.running = False
-                        self.message = f"Simulation paused: {error}"
+                        self.message = f"Simulation pausiert: {error}"
                     frames += 1
                     interval = DT / world.speed
                 if start - last_sample >= .5:
                     self.throughput = round(DT * frames / (start - last_sample), 2)
                     last_sample, frames = start, 0
-            self.closed.wait(max(.0005, interval - (time.monotonic() - start)))
+            remaining = interval - (time.monotonic() - start)
+            if remaining > 0:
+                self.closed.wait(remaining)
+            else:
+                time.sleep(0)
 
     def state(self):
         with self.lock:
@@ -101,7 +107,8 @@ class Station:
                         "directory": str(self.directory), "version": __version__}
             result = self.world.snapshot()
             return dict(result, throughput=self.throughput, checkpoint=self.checkpoint.exists(),
-                        version=__version__, message=self.message if self.message.startswith("Simulation paused:") else "")
+                        revision=f"{self.revision}/{self.world.steps}", version=__version__,
+                        message=self.message if self.message.startswith("Simulation pausiert:") else "")
 
     def command(self, data):
         with self.lock:
@@ -114,12 +121,14 @@ class Station:
                 raise ValueError("FlyWire v783 has to be opened first.")
             if action == "save":
                 self.world.save(self.checkpoint)
-                return {"message": f"Saved {self.checkpoint}"}
+                return {"message": f"Gespeichert unter {self.checkpoint}"}
             if action == "load":
                 self.world = World.restore(self.world.graph, self.checkpoint)
+                self.revision += 1
                 self.message = ""
-                return {"message": "Checkpoint restored (paused)."}
+                return {"message": "Spielstand geladen. Die Simulation ist pausiert."}
             slot = self.world.action(data)
+            self.revision += 1
             return {"slot": slot} if slot is not None else {}
 
 
@@ -157,12 +166,15 @@ class Handler(BaseHTTPRequestHandler):
         station = self.server.station
         if route == "/api/state":
             return self.json(station.state())
-        if route == "/api/export":
+        if route in {"/api/export", "/api/learning"}:
+            learning = route == "/api/learning"
             with station.lock:
                 if station.world is None:
                     return self.send_error(409)
-                body = station.world.export().encode()
-            return self.reply(body, "text/csv; charset=utf-8", download="flywire-experiment.csv")
+                export = station.world.export_learning() if learning else station.world.export()
+                body = export.encode()
+            return self.reply(body, "text/csv; charset=utf-8",
+                              download="flywire-learning.csv" if learning else "flywire-experiment.csv")
         path = (WEB / (route.lstrip("/") or "index.html")).resolve()
         if not path.is_relative_to(WEB.resolve()) or not path.is_file():
             return self.send_error(404)
@@ -199,6 +211,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=0, help="Local port (0 selects an available port).")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--self-test", action="store_true", help="Verify packaged dependencies and browser assets.")
+    parser.add_argument("--check-data", action="store_true", help="Open the installed graph and run a simulation step.")
     args = parser.parse_args(argv)
     if args.self_test:
         physics = Physics()
@@ -207,11 +220,18 @@ def main(argv=None):
         physics.advance()
         assert physics.model.ngeom and pq is not None
         assert (WEB / "index.html").is_file() and (WEB / "vendor/build/three.module.min.js").is_file()
-        print(f"Artificial Life Sandbox {__version__} package OK")
+        print(f"Artificial Life Sandbox {__version__} package OK ({'Rust' if tick_native else 'NumPy'})")
         return
     directory = args.data_dir.expanduser().resolve()
     if args.fetch_data:
         prepare(directory)
+        return
+    if args.check_data:
+        world = World(load(directory))
+        world.spawn("fly")
+        world.spawn("humanoid", 3., 3.)
+        world.advance()
+        print(f"FlyWire v783 loaded: {len(world.graph.roots):,} neurons, {len(world.graph.targets):,} edges.")
         return
     station = Station(directory)
     if all((directory / name).is_file() for name in ("Completeness_783.csv", "Connectivity_783.parquet", "annotations.tsv")):

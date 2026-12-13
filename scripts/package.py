@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from alife import __version__
+from build_native import main as build_native
 
 
 def main(platform):
@@ -17,10 +18,12 @@ def main(platform):
         raise SystemExit("Package version and Git tag differ.")
     name = "ArtificialLifeSandbox"
     os.chdir(ROOT)
+    kernel = build_native(ROOT / "build" / "kernel")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
         "--name", name,
         "--add-data", "alife/web:alife/web",
+        "--add-binary", f"{kernel}:alife",
         "--collect-all", "mujoco", "--collect-all", "pyarrow",
         "--exclude-module", "glfw", "--exclude-module", "OpenGL",
         "--exclude-module", "scipy", "--exclude-module", "pandas",
@@ -30,6 +33,8 @@ def main(platform):
     dist = ROOT / "dist" / name
     executable = dist / (name + ".exe" if os.name == "nt" else name)
     subprocess.run([executable, "--self-test"], check=True, cwd=dist)
+    if source := os.getenv("ALIFE_TEST_DATA"):
+        subprocess.run([executable, "--check-data", "--data-dir", str(Path(source).resolve())], check=True, cwd=dist)
     shutil.copy(ROOT / "README.md", dist)
     shutil.copy(ROOT / "LICENSE", dist)
     shutil.copy(ROOT / "docs" / "SCIENCE.md", dist)

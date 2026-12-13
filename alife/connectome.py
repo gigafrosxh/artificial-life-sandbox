@@ -27,8 +27,9 @@ SUGAR = {
     720575940611875570,
 }
 MN9 = 720575940660219265
-INPUTS = ("sugar", "water", "loom_left", "loom_right", "touch", "warm", "cold")
+INPUTS = ("sugar", "water", "loom_left", "loom_right", "touch", "warm", "cold", "odor_a", "odor_b")
 OUTPUTS = ("feed", "walk", "left", "right", "escape")
+PROJECTIONS = ("dm1", "dm2")
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def prepare(directory: Path, progress=print):
         target = directory / name
         if target.is_file() and digest(target) == checksum:
             continue
-        progress(f"Downloading {name} …")
+        progress(f"{name} wird geladen …")
         temp = tempfile.NamedTemporaryFile(dir=directory, delete=False)
         candidate = Path(temp.name)
         try:
@@ -74,7 +75,7 @@ def load(directory: Path):
         next(rows)
         roots = np.fromiter((int(row[0]) for row in rows), dtype=np.int64)
     index = {int(root): i for i, root in enumerate(roots)}
-    ports = {name: [] for name in (*INPUTS, *OUTPUTS)}
+    ports = {name: [] for name in (*INPUTS, *OUTPUTS, *PROJECTIONS)}
     ports["sugar"] = [index[root] for root in sorted(SUGAR & index.keys())]
     ports["feed"] = [index[MN9]]
     with (directory / "annotations.tsv").open(newline="", encoding="utf-8-sig") as file:
@@ -91,6 +92,9 @@ def load(directory: Path):
                 ports["walk"].append(neuron)
             if kind == "DNp01":
                 ports["escape"].append(neuron)
+            odor = {"ORN_DM1": "odor_a", "ORN_DM2": "odor_b", "DM1_lPN": "dm1", "DM2_lPN": "dm2"}.get(kind)
+            if odor:
+                ports[odor].append(neuron)
             if row["cell_class"] == "gustatory" and row["cell_sub_class"] == "water":
                 ports["water"].append(neuron)
             if row["cell_class"] == "mechanosensory" and row["cell_sub_class"] == "head bristle":
@@ -103,7 +107,9 @@ def load(directory: Path):
         raise ValueError(f"No mapped FlyWire neurons for {', '.join(missing)}")
     ports = {name: np.array(sorted(set(group)), dtype=np.int32) for name, group in ports.items()}
     columns = ["Presynaptic_Index", "Postsynaptic_Index", "Excitatory x Connectivity"]
-    table = pq.read_table(directory / "Connectivity_783.parquet", columns=columns)
+    # A Python file handle avoids Arrow's Windows path/ACL probing in frozen builds.
+    with (directory / "Connectivity_783.parquet").open("rb") as stream:
+        table = pq.ParquetFile(stream).read(columns=columns)
     pre = np.asarray(table[columns[0]], dtype=np.int32)
     post = np.asarray(table[columns[1]], dtype=np.int32)
     signed = np.asarray(table[columns[2]], dtype=np.float32)
